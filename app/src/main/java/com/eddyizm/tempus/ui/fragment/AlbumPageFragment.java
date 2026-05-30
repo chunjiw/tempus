@@ -72,6 +72,8 @@ public class AlbumPageFragment extends Fragment implements ClickCallback {
     private ListenableFuture<MediaBrowser> mediaBrowserListenableFuture;
     private LiveData<ArtistID3> pendingArtist;
     private Observer<ArtistID3> pendingArtistObserver;
+    private List<Child> albumSongs = new ArrayList<>();
+    private boolean likedTracksOnly = false;
 
     /** @noinspection deprecation*/
     @Override
@@ -91,6 +93,14 @@ public class AlbumPageFragment extends Fragment implements ClickCallback {
                 && AppShortcuts.isPinned(AssetLinkUtil.TYPE_ALBUM, album.getId());
         menu.findItem(R.id.action_add_shortcut).setVisible(album != null && album.getId() != null && !shortcut);
         menu.findItem(R.id.action_remove_shortcut).setVisible(shortcut);
+    }
+
+    /** @noinspection deprecation*/
+    @Override
+    public void onPrepareOptionsMenu(@NonNull Menu menu) {
+        MenuItem likedOnlyItem = menu.findItem(R.id.action_liked_tracks_only);
+        if (likedOnlyItem != null) likedOnlyItem.setChecked(likedTracksOnly);
+        super.onPrepareOptionsMenu(menu);
     }
 
     @Override
@@ -120,7 +130,6 @@ public class AlbumPageFragment extends Fragment implements ClickCallback {
         initAppBar();
         initAlbumInfoTextButton();
         initAlbumNotes();
-        initMusicButton();
         initBackCover();
         initSongsView();
 
@@ -224,6 +233,12 @@ public class AlbumPageFragment extends Fragment implements ClickCallback {
             }
             MediaManager.enqueue(mediaBrowserListenableFuture, songs, playNext);
             activity.setBottomSheetInPeek(true);
+            return true;
+        }
+        if (item.getItemId() == R.id.action_liked_tracks_only) {
+            likedTracksOnly = !likedTracksOnly;
+            item.setChecked(likedTracksOnly);
+            refreshSongList();
             return true;
         }
 
@@ -377,33 +392,52 @@ public class AlbumPageFragment extends Fragment implements ClickCallback {
         });
     }
 
-    private void initMusicButton() {
-        albumPageViewModel.getAlbumSongLiveList().observe(getViewLifecycleOwner(), songs -> {
-            if (bind != null && songs != null && !songs.isEmpty()) {
-                bind.albumPagePlayButton.setOnClickListener(v -> {
-                    MediaManager.startQueue(mediaBrowserListenableFuture, songs, 0);
-                    activity.setBottomSheetInPeek(true);
-                });
+    private List<Child> getVisibleSongs() {
+        if (!likedTracksOnly) return albumSongs;
+        return albumSongs.stream()
+                .filter(song -> song.getStarred() != null)
+                .collect(Collectors.toList());
+    }
 
-                bind.albumPageShuffleButton.setOnClickListener(v -> {
-                    Collections.shuffle(songs);
-                    MediaManager.startQueue(mediaBrowserListenableFuture, songs, 0);
-                    activity.setBottomSheetInPeek(true);
-                });
+    private void refreshSongList() {
+        if (bind == null) return;
 
-                String playMode = AppShortcuts.takePlayMode(getArguments());
-                if (Preferences.SHORTCUTS_PLAY_MODE_PLAY.equals(playMode)) {
-                    bind.albumPagePlayButton.performClick();
-                } else if (Preferences.SHORTCUTS_PLAY_MODE_SHUFFLE.equals(playMode)) {
-                    bind.albumPageShuffleButton.performClick();
-                }
+        List<Child> visibleSongs = getVisibleSongs();
+
+        if (songHorizontalAdapter != null) {
+            songHorizontalAdapter.setItems(visibleSongs);
+            reapplyPlayback();
+        }
+
+        boolean hasSongs = !visibleSongs.isEmpty();
+
+        boolean showEmptyState = likedTracksOnly && !hasSongs;
+        bind.emptySongListTextView.setVisibility(showEmptyState ? View.VISIBLE : View.GONE);
+        bind.songRecyclerView.setVisibility(showEmptyState ? View.GONE : View.VISIBLE);
+
+        bind.albumPagePlayButton.setEnabled(hasSongs);
+        bind.albumPageShuffleButton.setEnabled(hasSongs);
+
+        bind.albumPagePlayButton.setOnClickListener(hasSongs ? v -> {
+            MediaManager.startQueue(mediaBrowserListenableFuture, visibleSongs, 0);
+            activity.setBottomSheetInPeek(true);
+        } : null);
+
+        bind.albumPageShuffleButton.setOnClickListener(hasSongs ? v -> {
+            List<Child> shuffled = new ArrayList<>(visibleSongs);
+            Collections.shuffle(shuffled);
+            MediaManager.startQueue(mediaBrowserListenableFuture, shuffled, 0);
+            activity.setBottomSheetInPeek(true);
+        } : null);
+
+        if (hasSongs) {
+            String playMode = AppShortcuts.takePlayMode(getArguments());
+            if (Preferences.SHORTCUTS_PLAY_MODE_PLAY.equals(playMode)) {
+                bind.albumPagePlayButton.performClick();
+            } else if (Preferences.SHORTCUTS_PLAY_MODE_SHUFFLE.equals(playMode)) {
+                bind.albumPageShuffleButton.performClick();
             }
-
-            if (bind != null && (songs == null || songs.isEmpty())) {
-                bind.albumPagePlayButton.setEnabled(false);
-                bind.albumPageShuffleButton.setEnabled(false);
-            }
-        });
+        }
     }
 
     private void initBackCover() {
@@ -454,8 +488,8 @@ public class AlbumPageFragment extends Fragment implements ClickCallback {
                 reapplyPlayback();
 
                 albumPageViewModel.getAlbumSongLiveList().observe(getViewLifecycleOwner(), songs -> {
-                    songHorizontalAdapter.setItems(songs);
-                    reapplyPlayback();
+                    albumSongs = songs != null ? songs : new ArrayList<>();
+                    refreshSongList();
                 });
             }
         });

@@ -11,6 +11,8 @@ import android.net.NetworkInfo;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Parcel;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.TextUtils;
 import android.util.Log;
 import android.view.View;
@@ -24,6 +26,7 @@ import androidx.core.splashscreen.SplashScreen;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.drawerlayout.widget.DrawerLayout;
+import androidx.fragment.app.DialogFragment;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentManager;
 import androidx.lifecycle.Lifecycle;
@@ -66,6 +69,7 @@ import com.eddyizm.tempus.util.AlbumArtistBackfill;
 import com.eddyizm.tempus.util.DownloadRepair;
 import com.eddyizm.tempus.repository.PlaylistRepository;
 import com.eddyizm.tempus.util.ConnectionUtil;
+import com.eddyizm.tempus.util.NetworkUtil;
 import com.eddyizm.tempus.util.Preferences;
 import com.eddyizm.tempus.viewmodel.MainViewModel;
 import com.eddyizm.tempus.util.FavoriteRegistry;
@@ -104,6 +108,10 @@ public class MainActivity extends BaseActivity {
     ConnectivityStatusBroadcastReceiver connectivityStatusBroadcastReceiver;
     private Intent pendingDownloadPlaybackIntent;
     private boolean pendingOpenNowPlaying = false;
+
+    private static final long PING_CONFIRM_DELAY_MS = 3000L;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private boolean serverUnreachableConfirmPending = false;
 
     public ActivityMainBinding getBinding() {
         return bind;
@@ -213,6 +221,7 @@ public class MainActivity extends BaseActivity {
         connectivityStatusReceiverManager(false);
         if (isFinishing()) PlaylistRepository.resetKeptSync();
         if (!isChangingConfigurations()) ConnectionUtil.expirePingDeferral();
+        mainHandler.removeCallbacksAndMessages(null);
         bind = null;
     }
 
@@ -651,11 +660,10 @@ public class MainActivity extends BaseActivity {
                     if (subsonicResponse == null) {
                         if (Preferences.isInUseServerAddressLocal() || outstandingProbe != null) return;
 
-                        if (Preferences.showServerUnreachableDialog()) {
-                            showServerUnreachableDialog();
-                        }
+                        if (Preferences.showServerUnreachableDialog()) confirmServerUnreachable();
                     } else {
                         Preferences.setOpenSubsonic(subsonicResponse.getOpenSubsonic() != null && subsonicResponse.getOpenSubsonic());
+                        dismissServerUnreachableDialog();
                     }
                 });
             }
@@ -747,6 +755,52 @@ public class MainActivity extends BaseActivity {
                 ConnectionAlertDialog dialog = new ConnectionAlertDialog();
                 dialog.show(getSupportFragmentManager(), null);
             }
+        }
+    }
+
+    // A single ping fired the instant the app is foregrounded (onStart + onResume) often
+    // fails on a transient blip while connectivity is still settling (device wake, Wi-Fi
+    // reconnect, Wi-Fi<->cellular handoff). Don't alarm on that: wait a short grace, and
+    // only show the modal if the device still has a validated network AND a confirmation
+    // ping also fails. A genuine sustained outage still surfaces the dialog, just ~3s later.
+    private void confirmServerUnreachable() {
+        if (serverUnreachableConfirmPending) return; // collapse the onStart + onResume double-ping
+        serverUnreachableConfirmPending = true;
+        mainHandler.postDelayed(() -> {
+            if (isFinishing() || isDestroyed() || bind == null) {
+                serverUnreachableConfirmPending = false;
+                return;
+            }
+            // No validated internet -> device-side, still settling. The offline banner already
+            // covers this; it isn't the server's fault, so stay silent.
+            if (NetworkUtil.isOffline()) {
+                serverUnreachableConfirmPending = false;
+                return;
+            }
+            mainViewModel.ping().observe(this, confirm -> {
+                serverUnreachableConfirmPending = false;
+                if (confirm == null) {
+                    maybeShowServerUnreachableDialog();
+                } else {
+                    Preferences.setOpenSubsonic(confirm.getOpenSubsonic() != null && confirm.getOpenSubsonic());
+                    dismissServerUnreachableDialog();
+                }
+            });
+        }, PING_CONFIRM_DELAY_MS);
+    }
+
+    private void maybeShowServerUnreachableDialog() {
+        if (isFinishing() || isDestroyed()) return;
+        // A probe may have moved onto the local address during the grace, which makes this failure stale.
+        if (Preferences.isInUseServerAddressLocal() || outstandingProbe != null) return;
+        if (!Preferences.showServerUnreachableDialog()) return;
+        showServerUnreachableDialog();
+    }
+
+    private void dismissServerUnreachableDialog() {
+        Fragment fragment = getSupportFragmentManager().findFragmentByTag(SERVER_UNREACHABLE_DIALOG_TAG);
+        if (fragment instanceof DialogFragment) {
+            ((DialogFragment) fragment).dismissAllowingStateLoss();
         }
     }
 

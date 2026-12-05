@@ -151,8 +151,18 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
         return super.onStartCommand(intent, flags, startId)
     }
 
+    // Added before the session exists: the session's own listener publishes the platform
+    // queue synchronously on a timeline change, so the queue cap must be applied first.
+    private val platformQueueGate = object : Player.Listener {
+        override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+            if (!::mediaLibrarySession.isInitialized) return
+            (sessionCallback as? BaseSessionCallback)?.syncPlatformQueue(mediaLibrarySession)
+        }
+    }
+
     open fun playerInitHook() {
         initializeExoPlayer()
+        exoplayer.addListener(platformQueueGate)
         initializeMediaLibrarySession(exoplayer)
         initializePlayerListener(exoplayer)
         initializeSleepTimer()
@@ -160,7 +170,7 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
     }
 
     open fun getMediaLibrarySessionCallback(): MediaLibrarySession.Callback {
-        return BaseSessionCallback(baseContext, this)
+        return BaseSessionCallback(baseContext, this).also { sessionCallback = it }
     }
 
     fun updateMediaItems(player: Player) {

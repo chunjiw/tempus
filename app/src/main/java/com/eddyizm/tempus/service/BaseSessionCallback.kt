@@ -36,6 +36,7 @@ import retrofit2.Callback
 import retrofit2.Response
 
 private const val TAG = "BaseSessionCallback"
+private const val PLATFORM_QUEUE_LIMIT = 500
 
 @UnstableApi
 open class BaseSessionCallback(
@@ -218,6 +219,26 @@ open class BaseSessionCallback(
             .remove(Player.COMMAND_GET_TIMELINE)
             .build()
 
+    // The media notification controller's commands decide whether the platform session
+    // publishes a queue. Bluetooth (AVRCP) reports a track change only when it has one,
+    // so the queue stays up to PLATFORM_QUEUE_LIMIT items and is dropped above that.
+    @OptIn(UnstableApi::class)
+    private fun platformPlayerCommands(itemCount: Int): Player.Commands =
+        if (itemCount <= PLATFORM_QUEUE_LIMIT) MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
+        else legacyPlayerCommands
+
+    private var platformQueueShown: Boolean? = null
+
+    @OptIn(UnstableApi::class)
+    fun syncPlatformQueue(session: MediaSession) {
+        val controller = session.mediaNotificationControllerInfo ?: return
+        val commands = platformPlayerCommands(session.player.mediaItemCount)
+        val shown = commands.contains(Player.COMMAND_GET_TIMELINE)
+        if (shown == platformQueueShown) return
+        platformQueueShown = shown
+        session.setAvailableCommands(controller, mediaNotificationSessionCommands, commands)
+    }
+
     // ─────────────────────────────────────────────────────────────
     // onConnect
     // ─────────────────────────────────────────────────────────────
@@ -239,9 +260,11 @@ open class BaseSessionCallback(
         controller: MediaSession.ControllerInfo
     ): MediaSession.ConnectionResult {
         val playerCommands =
-            if (controller.controllerVersion == MediaSession.ControllerInfo.LEGACY_CONTROLLER_VERSION
-                || session.isMediaNotificationController(controller)
-            ) {
+            if (session.isMediaNotificationController(controller)) {
+                platformPlayerCommands(session.player.mediaItemCount).also {
+                    platformQueueShown = it.contains(Player.COMMAND_GET_TIMELINE)
+                }
+            } else if (controller.controllerVersion == MediaSession.ControllerInfo.LEGACY_CONTROLLER_VERSION) {
                 legacyPlayerCommands
             } else {
                 MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS

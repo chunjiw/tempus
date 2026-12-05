@@ -138,7 +138,7 @@ class BaseSessionCallbackTest {
     }
 
     @Test
-    fun onConnect_mediaNotificationControllerDoesNotReceiveTimelineCommand() {
+    fun onConnect_mediaNotificationControllerKeepsTimelineForSmallQueue() {
         val context = mock<Context>()
         val service = mock<BaseMediaService>()
         val session = mock<MediaSession>()
@@ -149,10 +149,43 @@ class BaseSessionCallbackTest {
 
         whenever(context.getString(anyInt())).thenReturn("mock_string")
         whenever(session.player).thenReturn(player)
+        whenever(player.mediaItemCount).thenReturn(500)
         whenever(session.isMediaNotificationController(any())).thenReturn(true)
         whenever(session.isAutomotiveController(any())).thenReturn(false)
         whenever(session.isAutoCompanionController(any())).thenReturn(false)
-        // Not a legacy controller – the new condition should still strip the timeline
+        // Bluetooth needs the platform queue to report track changes
+        whenever(controller.controllerVersion).thenReturn(Int.MAX_VALUE)
+        whenever(app.preferences).thenReturn(preferences)
+        whenever(preferences.getString(any(), any())).thenReturn(null)
+
+        mockStatic(App::class.java).use { appStatic ->
+            appStatic.`when`<App> { App.getInstance() }.thenReturn(app)
+
+            mockConstruction(SessionCommand::class.java).use {
+                val callback = BaseSessionCallback(context, service)
+                val result = callback.onConnect(session, controller)
+                assertEquals(MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS, result.availablePlayerCommands)
+            }
+        }
+    }
+
+    @Test
+    fun onConnect_mediaNotificationControllerDropsTimelineForLargeQueue() {
+        val context = mock<Context>()
+        val service = mock<BaseMediaService>()
+        val session = mock<MediaSession>()
+        val controller = mock<ControllerInfo>()
+        val player = mock<Player>()
+        val app = mock<App>()
+        val preferences = mock<SharedPreferences>()
+
+        whenever(context.getString(anyInt())).thenReturn("mock_string")
+        whenever(session.player).thenReturn(player)
+        whenever(player.mediaItemCount).thenReturn(501)
+        whenever(session.isMediaNotificationController(any())).thenReturn(true)
+        whenever(session.isAutomotiveController(any())).thenReturn(false)
+        whenever(session.isAutoCompanionController(any())).thenReturn(false)
+        // Large queues stay off the platform session (system_server OOM)
         whenever(controller.controllerVersion).thenReturn(Int.MAX_VALUE)
         whenever(app.preferences).thenReturn(preferences)
         whenever(preferences.getString(any(), any())).thenReturn(null)

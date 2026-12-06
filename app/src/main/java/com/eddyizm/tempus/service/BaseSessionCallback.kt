@@ -210,8 +210,8 @@ open class BaseSessionCallback(
                 }
             }.build()
 
-    // Omit COMMAND_GET_TIMELINE for legacy controllers and the media notification controller
-    // so MediaSessionLegacyStub does not serialize the entire playlist into
+    // Omit COMMAND_GET_TIMELINE for legacy controllers, and for the media notification controller
+    // above PLATFORM_QUEUE_LIMIT, so MediaSessionLegacyStub does not serialize the entire playlist into
     // MediaSessionCompat.QueueItem instances (causes system-wide OOM on large queues).
     @OptIn(UnstableApi::class)
     val legacyPlayerCommands: Player.Commands =

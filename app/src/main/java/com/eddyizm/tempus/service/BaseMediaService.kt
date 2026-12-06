@@ -865,6 +865,12 @@ open class BaseMediaService : MediaLibraryService(), MediaManager.QueueTarget {
             newPlayer.playWhenReady = isPlaying
             newPlayer.prepare()
         }
+        // exoplayer keeps its gate from playerInitHook; other players get theirs before the session's listener.
+        if (oldPlayer != null && oldPlayer !== exoplayer) oldPlayer.removeListener(platformQueueGate)
+        if (newPlayer !== exoplayer) {
+            newPlayer.removeListener(platformQueueGate)
+            newPlayer.addListener(platformQueueGate)
+        }
         mediaLibrarySession.player = newPlayer
         (sessionCallback as? BaseSessionCallback)?.handlePlayerChanged(oldPlayer, newPlayer)
     }
